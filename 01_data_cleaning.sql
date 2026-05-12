@@ -3,7 +3,7 @@
 -- 1. Remove Duplicates
 -- 2. Standardize the data
 -- 3. Null values or blank values
--- 4. Remove columns that are not necessary
+-- 4. Remove columns that are not necessary or rows
 
 SHOW VARIABLES LIKE 'local_infile';
 SET GLOBAL local_infile = 1;
@@ -146,9 +146,74 @@ UPDATE layoffs_staging2
 SET country = TRIM(TRAILING '.' FROM country)
 WHERE country LIKE 'United States%';
 
+-- Now we are focusing on changing date type from text to date
+SELECT `date`
+FROM layoffs_staging2;
+
+-- from text to date
+SELECT `date`,
+STR_TO_DATE(`date`, '%m/%d/%Y')
+FROM layoffs_staging2;
+
+UPDATE layoffs_staging2
+SET `date` = STR_TO_DATE(`date`, '%m/%d/%Y');
+
+-- changing data type of date column from text to date
+ALTER TABLE layoffs_staging2
+MODIFY COLUMN `date` DATE;
 
 
+-- Handling NULL values or blank ('') values
 
+-- Monitoring how many rows have total_laid_of as null
+SELECT * 
+FROM layoffs_staging2
+WHERE total_laid_off IS NULL;
 
+-- Monitoring how many rows have total_laid_off AND percentage_laid_off as NULL
+SELECT *
+FROM layoffs_staging2
+WHERE total_laid_off IS NULL AND percentage_laid_off IS NULL;
+
+SELECT *
+FROM layoffs_staging2
+WHERE (total_laid_off IS NULL OR total_laid_off = '') AND (percentage_laid_off IS NULL OR total_laid_off = '');
+
+-- We can delete those data whose total_laid_off and percentage_laid_off Is null because i think that those were not relevant
+DELETE
+FROM layoffs_staging2
+WHERE total_laid_off IS NULL AND percentage_laid_off IS NULL;
+
+-- handling missing or null values of industry by populating the data from matching company and location
+SELECT *
+FROM layoffs_staging2
+WHERE industry = '' OR industry IS NULL
+ORDER BY industry;
+
+UPDATE layoffs_staging2
+SET industry = NULL
+WHERE industry = '';
+
+SELECT *
+FROM layoffs_staging2
+WHERE company = 'Airbnb';
+
+-- Here we are looking values that have same company at same location but one row having null values and other's don't so we populate the data
+SELECT t1.industry, t2.industry
+FROM layoffs_staging2 AS t1
+JOIN layoffs_staging2 AS t2
+	ON t1.company = t2.company AND t1.location = t2.location
+WHERE t1.industry IS NULL AND t2.industry IS NOT NULL;
+
+-- updating the values by pupulating that
+UPDATE layoffs_staging2 AS t1
+JOIN layoffs_staging2 AS t2
+	ON t1.company = t2.company AND t1.location = t2.location
+SET t1.industry = t2.industry
+WHERE t1.industry IS NULL AND t2.industry IS NOT NULL;
+
+-- Now we don't require the row_num col 
+ALTER TABLE layoffs_staging2
+DROP COLUMN row_num;
 
 
