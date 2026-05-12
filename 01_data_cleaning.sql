@@ -1,70 +1,81 @@
--- Data cleaning
+-- =========================================================
+-- GLOBAL TECH LAYOFFS ANALYTICS PIPELINE
+-- DATA CLEANING & TRANSFORMATION
+-- =========================================================
 
--- 1. Remove Duplicates
--- 2. Standardize the data
--- 3. Null values or blank values
--- 4. Remove columns that are not necessary or rows
+-- =========================================================
+-- DATA CLEANING OBJECTIVES
+-- =========================================================
+-- 1. Remove duplicate records
+-- 2. Standardize inconsistent data
+-- 3. Handle NULL and blank values
+-- 4. Remove unnecessary rows and columns
 
-SHOW VARIABLES LIKE 'local_infile';
-SET GLOBAL local_infile = 1;
+-- =========================================================
+-- CREATING STAGING TABLE
+-- =========================================================
 
--- Importing csv file
-CREATE TABLE layoffs (
-  company VARCHAR(255),
-  location VARCHAR(255),
-  industry VARCHAR(255),
-  total_laid_off INT,
-  percentage_laid_off DECIMAL(10,2),
-  date TEXT,
-  stage VARCHAR(255),
-  country VARCHAR(255),
-  funds_raised_millions INT
-);
-
-LOAD DATA LOCAL INFILE '/Users/amanraj/Downloads/layoffs.csv'
-INTO TABLE layoffs
-FIELDS TERMINATED BY ','
-ENCLOSED BY '"'
-LINES TERMINATED BY '\r\n'
-IGNORE 1 ROWS
-(company, location, industry, total_laid_off, percentage_laid_off, date, stage, country, funds_raised_millions);
-
-SELECT * FROM layoffs;
-
--- creating the duplicate table from our raw data table
+-- Creating staging table from raw layoffs table
 CREATE TABLE layoffs_staging
 LIKE layoffs;
 
+-- Viewing staging table structure and records
 SELECT * FROM layoffs_staging;
 
--- Inserting values into it
+-- Inserting raw data into staging table
 INSERT layoffs_staging
 SELECT * FROM layoffs;
 
+-- Counting total company records
 SELECT count(company) FROM layoffs;
 
+-- =========================================================
+-- DUPLICATE DETECTION
+-- =========================================================
 
--- to check duplicates
+-- Detecting duplicate rows using ROW_NUMBER()
 SELECT *, 
 ROW_NUMBER() OVER(
-	PARTITION BY company, location, industry, total_laid_off, percentage_laid_off, `date`, stage, country, funds_raised_millions
-) as row_num
+	PARTITION BY
+		TRIM(LOWER(company)),
+		TRIM(LOWER(location)),
+		TRIM(LOWER(industry)),
+		total_laid_off,
+		percentage_laid_off,
+		`date`,
+		TRIM(LOWER(stage)),
+		TRIM(LOWER(country)),
+		funds_raised_millions
+) AS row_num
 FROM layoffs_staging;
 
--- creating cte to check duplicates
+-- Creating CTE to identify duplicate records
 WITH duplicates_cte AS 
 (
 SELECT *, 
 ROW_NUMBER() OVER(
-	PARTITION BY company, location, industry, total_laid_off, percentage_laid_off, `date`, stage, country, funds_raised_millions
-) as row_num
+	PARTITION BY
+		TRIM(LOWER(company)),
+		TRIM(LOWER(location)),
+		TRIM(LOWER(industry)),
+		total_laid_off,
+		percentage_laid_off,
+		`date`,
+		TRIM(LOWER(stage)),
+		TRIM(LOWER(country)),
+		funds_raised_millions
+) AS row_num
 FROM layoffs_staging
 )
 SELECT * 
 FROM duplicates_cte
 WHERE row_num > 1;
 
--- creating a new table with row_num col to delete the duplicate entries
+-- =========================================================
+-- CREATING SECOND STAGING TABLE
+-- =========================================================
+
+-- Creating second staging table with helper row number column
 CREATE TABLE `layoffs_staging2` (
   `company` varchar(255) DEFAULT NULL,
   `location` varchar(255) DEFAULT NULL,
@@ -78,10 +89,15 @@ CREATE TABLE `layoffs_staging2` (
   `row_num` int 
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Viewing second staging table
 SELECT * 
 FROM layoffs_staging2;
 
--- inserting values into layoffs_staging2 with row_num
+-- =========================================================
+-- INSERTING CLEANED DATA
+-- =========================================================
+
+-- Inserting records along with duplicate identification
 INSERT INTO layoffs_staging2
 SELECT *, 
 ROW_NUMBER() OVER(
@@ -89,131 +105,229 @@ ROW_NUMBER() OVER(
 ) as row_num
 FROM layoffs_staging;
 
+-- Viewing duplicate records
 SELECT * 
 FROM layoffs_staging2
 WHERE row_num > 1;
 
--- deleting duplicate values
+-- Removing duplicate rows
 DELETE
 FROM layoffs_staging2
 WHERE row_num > 1;
 
--- standardizing data
+-- =========================================================
+-- STANDARDIZING COMPANY NAMES
+-- =========================================================
 
--- pointless/irrelevant whitespaces from company name
+-- Checking unnecessary spaces in company names
 SELECT company, TRIM(company)
 FROM layoffs_staging2;
 
--- updating company by renoving pointless/irrelevant whitespaces from company
+-- Removing leading and trailing spaces from company names
 UPDATE layoffs_staging2
 SET company = TRIM(company);
 
+-- =========================================================
+-- STANDARDIZING INDUSTRY VALUES
+-- =========================================================
 
+-- Viewing distinct industries
 SELECT DISTINCT industry
 FROM layoffs_staging2
 ORDER BY industry;
 
+-- Identifying crypto-related naming inconsistencies
 SELECT *
 FROM layoffs_staging2
 WHERE industry LIKE 'Crypto%';
 
--- in the dataset crypto or crypto currency or cryptcurrency are the same thing so we write crypto in all
+-- Standardizing crypto-related industry values
 UPDATE layoffs_staging2
 SET industry = 'Crypto'
 WHERE industry LIKE 'Crypto%';
 
--- scanning the location to see if there is something wrong
+-- =========================================================
+-- STANDARDIZING LOCATION & COUNTRY VALUES
+-- =========================================================
+
+-- Reviewing distinct locations
 SELECT DISTINCT location
 FROM layoffs_staging2
 ORDER BY 1;
 
--- scanning the country to see if there is something wrong
+-- Reviewing distinct countries
 SELECT DISTINCT country
 FROM layoffs_staging2
 ORDER BY 1;
 
+-- Identifying inconsistent United States naming
 SELECT *
 FROM layoffs_staging2
 WHERE country LIKE 'United States%';
 
--- here united states and united states. is caught as a different country but it is same
+-- Standardizing United States naming
 UPDATE layoffs_staging2
 SET country = 'United States'
 WHERE country LIKE 'United States%';
 
--- Or
+-- Removing trailing periods from country names
 UPDATE layoffs_staging2
 SET country = TRIM(TRAILING '.' FROM country)
 WHERE country LIKE 'United States%';
 
--- Now we are focusing on changing date type from text to date
+-- =========================================================
+-- DATE STANDARDIZATION
+-- =========================================================
+
+-- Viewing original date column
 SELECT `date`
 FROM layoffs_staging2;
 
--- from text to date
+-- Converting text date into DATE format
 SELECT `date`,
 STR_TO_DATE(`date`, '%m/%d/%Y')
 FROM layoffs_staging2;
 
+-- Updating date column values
 UPDATE layoffs_staging2
 SET `date` = STR_TO_DATE(`date`, '%m/%d/%Y');
 
--- changing data type of date column from text to date
+-- Modifying date datatype from TEXT to DATE
 ALTER TABLE layoffs_staging2
 MODIFY COLUMN `date` DATE;
 
+-- =========================================================
+-- HANDLING NULL AND BLANK VALUES
+-- =========================================================
 
--- Handling NULL values or blank ('') values
-
--- Monitoring how many rows have total_laid_of as null
+-- Identifying records with NULL layoffs
 SELECT * 
 FROM layoffs_staging2
 WHERE total_laid_off IS NULL;
 
--- Monitoring how many rows have total_laid_off AND percentage_laid_off as NULL
+-- Identifying records with NULL layoffs and percentages
 SELECT *
 FROM layoffs_staging2
 WHERE total_laid_off IS NULL AND percentage_laid_off IS NULL;
 
+-- Identifying blank or NULL records
 SELECT *
 FROM layoffs_staging2
-WHERE (total_laid_off IS NULL OR total_laid_off = '') AND (percentage_laid_off IS NULL OR total_laid_off = '');
+WHERE (total_laid_off IS NULL OR total_laid_off = '') 
+AND (percentage_laid_off IS NULL OR total_laid_off = '');
 
--- We can delete those data whose total_laid_off and percentage_laid_off Is null because i think that those were not relevant
+-- Removing irrelevant records
 DELETE
 FROM layoffs_staging2
 WHERE total_laid_off IS NULL AND percentage_laid_off IS NULL;
 
--- handling missing or null values of industry by populating the data from matching company and location
+-- =========================================================
+-- HANDLING MISSING INDUSTRY VALUES
+-- =========================================================
+
+-- Identifying NULL or blank industry values
 SELECT *
 FROM layoffs_staging2
 WHERE industry = '' OR industry IS NULL
 ORDER BY industry;
 
+-- Replacing blank industries with NULL
 UPDATE layoffs_staging2
 SET industry = NULL
 WHERE industry = '';
 
+-- Reviewing Airbnb records
 SELECT *
 FROM layoffs_staging2
 WHERE company = 'Airbnb';
 
--- Here we are looking values that have same company at same location but one row having null values and other's don't so we populate the data
+-- Matching NULL industries using company and location
 SELECT t1.industry, t2.industry
 FROM layoffs_staging2 AS t1
 JOIN layoffs_staging2 AS t2
 	ON t1.company = t2.company AND t1.location = t2.location
 WHERE t1.industry IS NULL AND t2.industry IS NOT NULL;
 
--- updating the values by pupulating that
+-- Populating missing industry values
 UPDATE layoffs_staging2 AS t1
 JOIN layoffs_staging2 AS t2
 	ON t1.company = t2.company AND t1.location = t2.location
 SET t1.industry = t2.industry
 WHERE t1.industry IS NULL AND t2.industry IS NOT NULL;
 
--- Now we don't require the row_num col 
+-- =========================================================
+-- FINAL TABLE CLEANUP
+-- =========================================================
+
+-- Removing temporary helper column
 ALTER TABLE layoffs_staging2
 DROP COLUMN row_num;
 
+-- Adding primary key column
+ALTER TABLE layoffs_staging2
+ADD COLUMN id INT AUTO_INCREMENT PRIMARY KEY;
 
+-- Replacing blank company names with NULL
+UPDATE layoffs_staging2
+SET company = NULL
+WHERE company = '';
+
+-- =========================================================
+-- APPLYING DATA CONSTRAINTS
+-- =========================================================
+
+-- Preventing negative layoff values
+ALTER TABLE layoffs_staging2
+MODIFY total_laid_off INT CHECK (total_laid_off >= 0);
+
+-- Restricting layoff percentages between 0 and 1
+ALTER TABLE layoffs_staging2
+MODIFY percentage_laid_off DECIMAL(10,2)
+CHECK (percentage_laid_off BETWEEN 0 AND 1);
+
+-- Preventing negative funding values
+ALTER TABLE layoffs_staging2
+MODIFY funds_raised_millions INT
+CHECK (funds_raised_millions >= 0);
+
+-- =========================================================
+-- FINAL DUPLICATE VALIDATION
+-- =========================================================
+
+-- Rechecking duplicates after cleaning process
+SELECT *, 
+ROW_NUMBER() OVER(
+	PARTITION BY
+		TRIM(LOWER(company)),
+		TRIM(LOWER(location)),
+		TRIM(LOWER(industry)),
+		total_laid_off,
+		percentage_laid_off,
+		`date`,
+		TRIM(LOWER(stage)),
+		TRIM(LOWER(country)),
+		funds_raised_millions
+) AS row_num
+FROM layoffs_staging2;
+
+-- Final duplicate verification using CTE
+WITH duplicates_cte AS 
+(
+SELECT *, 
+ROW_NUMBER() OVER(
+	PARTITION BY
+		TRIM(LOWER(company)),
+		TRIM(LOWER(location)),
+		TRIM(LOWER(industry)),
+		total_laid_off,
+		percentage_laid_off,
+		`date`,
+		TRIM(LOWER(stage)),
+		TRIM(LOWER(country)),
+		funds_raised_millions
+) AS row_num
+FROM layoffs_staging2
+)
+SELECT * 
+FROM duplicates_cte
+WHERE row_num > 1;
